@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 ROOT=Path(__file__).resolve().parent
 CODEX=Path(os.environ.get('CODEX_HOME',str(Path.home()/'.codex')))
 PORT=int(os.environ.get('TOKEN_METER_PORT','8769'))
-RATES={'gpt-6-astra':[250,25,1250],'gpt-6.1-sol':[50,2.5,250],'gpt-6-sol':[50,5,250],'gpt-6-luna':[2.5,.25,12.5],'gpt-5.6-sol':[100,10,500],'gpt-5.6-terra':[50,5,300],'gpt-5.6-luna':[5,.5,30]}
+RATES={'gpt-6.3-astra':[200,10,1000],'gpt-6.2-astra':[200,10,1000],'gpt-6.2-sol':[50,2.5,250],'gpt-6.1-terra':[25,1.25,125],'gpt-6-astra':[250,25,1250],'gpt-6.1-sol':[50,2.5,250],'gpt-6-sol':[50,5,250],'gpt-6-luna':[2.5,.25,12.5],'gpt-5.6-sol':[125,12.5,750],'gpt-5.6-terra':[50,5,300],'gpt-5.6-luna':[5,.5,30]}
 CACHE={}; LOCK=threading.Lock(); SNAP={'loading':True}; TZ=ZoneInfo('Asia/Shanghai')
 
 def cost(u,model):
@@ -77,7 +77,7 @@ def parse(path):
             elif typ=='token_usage_record':
                 u=p.get('usage');rid=p.get('response_id')
                 if not u or not rid:continue
-                result['records'].append({'key':rid,'thread':p.get('thread_id') or result['id'],'turn':p.get('turn_id') or 'unknown','timestamp':d.get('timestamp',''),'model':model,'tier':tier,'effort':effort,'usage':u})
+                result['records'].append({'key':rid,'thread':p.get('thread_id') or result['id'],'turn':p.get('turn_id') or 'unknown','timestamp':d.get('timestamp',''),'model':p.get('model') or model,'tier':p.get('service_tier',tier),'effort':effort,'usage':u})
             elif typ=='event_msg' and p.get('type')=='token_count' and p.get('info'):
                 result['total']=p['info'].get('total_token_usage');result['timestamp']=d.get('timestamp','')
     CACHE[str(path)]=(sig,result);return result
@@ -139,4 +139,4 @@ def snapshot():
         total=p['usage'].get('total_tokens',0); recorded=sum(r['total'] for r in out if r['thread']==tid)
         if tid not in covered or total>recorded:
             gaps.append({'title':threads.get(tid,{}).get('title',tid),'recorded':recorded,'cumulative':total})
-    return {'loading':False,'updated':datetime.now(TZ).isoformat(),'today':datetime.now(TZ).strftime('%Y-%m-%d'),'records':out,'turnTimes':turns,'coverage':{'files':len(paths),'threads':len(threads),'coveredThreads':len(covered),'gaps':gaps,'errors':errors},'rates':RATES,'source':'https://learn.chatgpt.com/docs/pricing','rateDate':'2026-10-23'}
+    return {'loading':False,'updated':datetime.now(TZ).isoformat(),'today':datetime.now(TZ).strftime('%Y-%m-%d'),'records':out,'turnTimes':turns,'coverage':{'files':len(paths),'threads':len(threads),'coveredThreads':len(covered),'gaps':gaps,'errors':errors},'rates':RATES,'source':'https://learn.chatgpt.com/docs/pricing','rateDate':'2026-12-17'}

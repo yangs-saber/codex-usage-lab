@@ -58,7 +58,7 @@ class StopHookTests(unittest.TestCase):
         report = self.run_report([self.row(), self.row(), self.row(response_id='other', turn_id='old')])
         self.assertIn('110.00 万 Token', report['systemMessage'])
         self.assertIn('56.000 Credits', report['systemMessage'])
-        self.assertIn('缓存 40%', report['systemMessage'])
+        self.assertEqual(report['systemMessage'], '本轮 110.00 万 Token · 估算 56.000 Credits')
         self.assertEqual(set(report), {'systemMessage'})  # never continue/block a turn
 
     def test_unknown_price_is_not_free(self):
@@ -69,6 +69,20 @@ class StopHookTests(unittest.TestCase):
         self.assertIn('不匹配', self.run_report([self.row()], session_id='other')['systemMessage'])
         self.assertIn('尚无', self.run_report([self.row()], turn_id='absent')['systemMessage'])
         self.assertIn('尚无', self.run_report([self.row(thread_id='other')])['systemMessage'])
+
+    def test_astra_and_deduplicated_ledger(self):
+        sid = '11111111-1111-4111-8111-111111111111'
+        tid = '22222222-2222-4222-8222-222222222222'
+        row = dict(thread=sid, turn=tid, model='gpt-6.3-astra', tier='default',
+                   timestamp='2026-12-17T11:00:00Z', key='x', usage=self.row()['usage'])
+        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', {'CODEX_HOME': folder}):
+            parsed = {'records': [row, row, dict(row, thread='foreign', key='z')]}
+            path = stop.save_history(parsed, sid)
+            stop.save_history(parsed, sid)
+            content = path.read_text()
+            self.assertEqual(content.count(tid), 1)
+            self.assertIn('224.000 Credits', content)
+            self.assertIn('19:00:00', content)
 
     def test_invalid_count_not_accepted(self):
         self.assertIn('计数异常', self.run_report([self.row(usage={'input_tokens': 1, 'cached_input_tokens': 2})])['systemMessage'])

@@ -2,10 +2,14 @@
 """Official Stop hook: read this transcript only, never resume or call a model."""
 import json
 import sys
+import os
+import tempfile
+from uuid import UUID
+from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from collector import parse, cost
+from collector import parse, cost, TZ, datetime
 
 
 def compact(value):
@@ -30,6 +34,20 @@ def report(event):
     records = list(records)
     if not records:
         return {'systemMessage': '本轮用量暂不可用 · 日志尚无本轮逐次记录'}
+    try:
+        total, price = summarize_turn(records)
+    except ValueError:
+        return {'systemMessage': '本轮用量暂不可用 · 日志计数异常'}
+    message = f'本轮 {compact(total)} Token · {price}'
+    if event.get('save_usage'):
+        try:
+            save_history(parsed, session)
+        except (OSError, ValueError):
+            message += ' · 未能保存'
+    return {'systemMessage': message}
+
+
+def summarize_turn(records):
     total = cached = inputs = 0
     credits = 0.0
     unknown = assumed = 0
@@ -37,7 +55,7 @@ def report(event):
         usage = record['usage']
         values = [usage.get(k, 0) for k in ('input_tokens', 'cached_input_tokens', 'output_tokens')]
         if any(type(v) is not int or v < 0 for v in values) or values[1] > values[0]:
-            return {'systemMessage': '本轮用量暂不可用 · 日志计数异常'}
+            raise ValueError('invalid usage')
         total += values[0] + values[2]
         inputs += values[0]
         cached += values[1]
@@ -51,21 +69,43 @@ def report(event):
             unknown += 1
         else:
             credits += price * factor
-    parts = [f'本轮 {compact(total)} Token']
-    if inputs:
-        parts.append(f'缓存 {cached / inputs:.0%}')
-    # Partial pricing must never masquerade as the whole turn's cost.
-    parts.append('Credits 未完整计价' if unknown else f'估算 {credits:.3f} Credits')
+    price = 'Credits 未完整计价' if unknown else f'估算 {credits:.3f} Credits'
     if assumed and not unknown:
-        parts.append('缺失速度按 Standard')
-    parts.append('本机日志快照')
-    return {'systemMessage': ' · '.join(parts)}
+        price += '（按标准速度补估）'
+    return total, price
+
+
+def save_history(parsed, session):
+    # Only numeric usage and identifiers leave the transcript. Replace atomically.
+    name = str(UUID(session))
+    folder = Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex') / 'usage-lab' / 'turns'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    groups = defaultdict(dict)
+    for row in parsed['records']:
+        if row['thread'] == session and row['turn'] != 'unknown':
+            groups[row['turn']][row['key']] = row
+    lines = ['# 每轮用量', '', '按本机日志顺序排列，时间为北京时间。Credits 按 2026-12-17 费率估算。', '',
+             '| 轮次 | 首次请求 | Token | Credits | 轮次 ID |', '|---:|---|---:|---|---|']
+    for i, (tid, rows) in enumerate(groups.items(), 1):
+        try:
+            total, price = summarize_turn(rows.values())
+            stamp = datetime.fromisoformat(next(iter(rows.values()))['timestamp'].replace('Z','+00:00')).astimezone(TZ).strftime('%Y-%m-%d %H:%M:%S')
+            lines.append(f'| {i} | {stamp} | {total:,} | {price} | {UUID(tid)} |')
+        except (ValueError, TypeError, AttributeError):
+            continue
+    if len(lines) == 6:
+        raise ValueError('no usage')
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=folder, delete=False) as f:
+        f.write(chr(10).join(lines) + chr(10))
+    target = folder / (name + '.md')
+    os.replace(f.name, target)
+    return target
 
 
 def main():
     try:
         event = json.loads(sys.stdin.read(1048576))
-        result = report(event) if isinstance(event, dict) else {}
+        result = report(dict(event, save_usage=True)) if isinstance(event, dict) else {}
     except (OSError, ValueError, TypeError, KeyError):
         result = {'systemMessage': '本轮用量暂不可用 · 无法读取本机会话日志'}
     print(json.dumps(result, ensure_ascii=False))

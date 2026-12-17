@@ -85,10 +85,10 @@ def main():
             assert captured['input']['hook_event_name'] == 'Stop'
             assert captured['exit'] == 0
             assert '1,010 Token' in output['systemMessage'], output
-            assert '缓存 40%' in output['systemMessage'], output
+            assert len(list((home/'usage-lab/turns').glob('*.md'))) == 1
             assert '估算 0.034 Credits' in output['systemMessage'], output
             assert set(output) == {'systemMessage'}, output
-            print('PASS: native Stop event, exact turn, final response tokens, cache, estimated Credits; no continuation')
+            print('PASS: native Stop event, exact turn, final response tokens, persisted history, estimated Credits; no continuation')
             print(output['systemMessage'])
     finally:
         server.shutdown()
